@@ -24,6 +24,8 @@ type MonitorDocumentBase = Omit<
 	recentChecks: CheckSnapshotDocument[];
 	notifications: Types.ObjectId[];
 	selectedDisks: string[];
+	escalationMinutes: number[];
+	escalationNotificationsSent: number[];
 	matchMethod?: MonitorMatchMethod;
 };
 
@@ -277,6 +279,14 @@ const MonitorSchema = new Schema<MonitorDocument>(
 		uptimePercentage: {
 			type: Number,
 			default: undefined,
+		},
+		escalationMinutes: {
+			type: [Number],
+			default: [],
+		},
+		escalationNotificationsSent: {
+			type: [Number],
+			default: [],
 		},
 		notifications: [
 			{
