@@ -38,7 +38,7 @@ export interface MonitorActionDecision {
 	shouldResolveIncident: boolean;
 	shouldSendNotification: boolean;
 	incidentReason: "status_down" | "threshold_breach" | null;
-	notificationReason: "status_change" | "threshold_breach" | null;
+	notificationReason: "status_change" | "threshold_breach" | "escalation" | null;
 	thresholdBreaches?: {
 		cpu?: boolean;
 		memory?: boolean;
@@ -153,19 +153,55 @@ export class SuperSimpleQueueHelper implements ISuperSimpleQueueHelper {
 				// Step 4.  Update monitor status
 				const statusChangeResult = await this.statusService.updateMonitorStatus(status, check);
 
+				// Clear stale escalation state when status changes
+				if (statusChangeResult.statusChanged && statusChangeResult.monitor.escalationNotificationsSent?.length) {
+					await this.monitorsRepository.updateById(statusChangeResult.monitor.id, teamId, { escalationNotificationsSent: [] });
+					statusChangeResult.monitor.escalationNotificationsSent = [];
+				}
+
 				// Step 5.  Get decisions
-				const decision = this.evaluateMonitorAction(statusChangeResult);
+				const decision = await this.evaluateMonitorAction(statusChangeResult);
+
+				let escalationThresholdsToSend: number[] = [];
+				if (!decision.shouldSendNotification && statusChangeResult.monitor.status === "down") {
+					escalationThresholdsToSend = await this.getEscalationThresholdsToSend(statusChangeResult.monitor, teamId);
+					if (escalationThresholdsToSend.length > 0) {
+						decision.shouldSendNotification = true;
+						decision.notificationReason = "escalation";
+					}
+				}
 
 				// Step 6. Handle notifications (best effort, continue even in event of failure, don't wait)
 				if (decision.shouldSendNotification) {
-					this.notificationsService.handleNotifications(statusChangeResult.monitor, status, decision).catch((error: unknown) => {
-						this.logger.error({
-							message: `Error sending notifications for job ${statusChangeResult.monitor.id}: ${error instanceof Error ? error.message : "Unknown error"}`,
-							service: SERVICE_NAME,
-							method: "getMonitorJob",
-							stack: error instanceof Error ? error.stack : undefined,
-						});
+					const notificationPromise = this.notificationsService.handleNotifications(statusChangeResult.monitor, status, decision);
+					if (escalationThresholdsToSend.length > 0) {
+						notificationPromise
+							.then(async () => {
+								const nextSent = Array.from(
+									new Set([...(statusChangeResult.monitor.escalationNotificationsSent ?? []), ...escalationThresholdsToSend])
+								);
+								await this.monitorsRepository.updateById(statusChangeResult.monitor.id, teamId, {
+									escalationNotificationsSent: nextSent,
+								});
+							})
+							.catch((error: unknown) => {
+								this.logger.error({
+									message: `Error sending escalated notifications for job ${statusChangeResult.monitor.id}: ${error instanceof Error ? error.message : "Unknown error"}`,
+									service: SERVICE_NAME,
+									method: "getMonitorJob",
+									stack: error instanceof Error ? error.stack : undefined,
+								});
+							});
+					} else {
+						notificationPromise.catch((error: unknown) => {
+							this.logger.error({
+								message: `Error sending notifications for job ${statusChangeResult.monitor.id}: ${error instanceof Error ? error.message : "Unknown error"}`,
+								service: SERVICE_NAME,
+								method: "getMonitorJob",
+								stack: error instanceof Error ? error.stack : undefined,
+							});
 					});
+					}
 				}
 
 				// Step 7. Handle incidents (best effort, don't wait)
@@ -417,8 +453,25 @@ export class SuperSimpleQueueHelper implements ISuperSimpleQueueHelper {
 			}
 		};
 	};
+	private async getEscalationThresholdsToSend(monitor: Monitor, teamId: string): Promise<number[]> {
+		const escalationMinutes = Array.isArray(monitor.escalationMinutes)
+			? Array.from(new Set(monitor.escalationMinutes.filter((value) => Number.isFinite(value) && value > 0)))
+			: [];
+		if (!escalationMinutes.length) {
+			return [];
+		}
 
-	private evaluateMonitorAction(statusChangeResult: StatusChangeResult): MonitorActionDecision {
+		const activeIncident = await this.incidentsRepository.findActiveByMonitorId(monitor.id, teamId);
+		if (!activeIncident || !activeIncident.startTime) {
+			return [];
+		}
+
+		const elapsedMinutes = Math.floor((Date.now() - new Date(activeIncident.startTime).getTime()) / 60000);
+		return escalationMinutes.filter(
+			(minute) => minute <= elapsedMinutes && !(monitor.escalationNotificationsSent ?? []).includes(minute)
+		);
+	}
+	private async evaluateMonitorAction(statusChangeResult: StatusChangeResult): Promise<MonitorActionDecision> {
 		const { monitor, statusChanged, prevStatus } = statusChangeResult;
 
 		// Initialize result
