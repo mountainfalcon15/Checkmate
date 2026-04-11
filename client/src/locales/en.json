@@ -543,6 +543,17 @@
 					"description": "Select the notification channels you want to use",
 					"title": "Notifications"
 				},
+				"escalation": {
+					"description": "Configure escalation intervals for repeated notifications when incidents remain unresolved",
+					"title": "Escalation",
+					"option": {
+						"escalationMinutes": {
+							"label": "Escalation intervals (minutes)",
+							"placeholder": "e.g. 5, 15, 60",
+							"helperText": "Comma-separated list of minutes after incident start to send additional notifications"
+						}
+					}
+				},
 				"type": {
 					"description": "Select the type of check to perform",
 					"optionDockerDescription": "Use Docker to monitor if a container is running.",

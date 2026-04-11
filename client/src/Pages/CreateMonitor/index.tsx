@@ -765,6 +765,33 @@ const CreateMonitorPage = () => {
 				}
 			/>
 
+			<ConfigBox
+				title={t("pages.createMonitor.form.escalation.title")}
+				subtitle={t("pages.createMonitor.form.escalation.description")}
+				rightContent={
+					<Controller
+						name="escalationMinutes"
+						control={control}
+						render={({ field }) => (
+							<TextField
+								{...field}
+								value={field.value?.join(', ') || ''}
+								fieldLabel={t("pages.createMonitor.form.escalation.option.escalationMinutes.label")}
+								placeholder={t("pages.createMonitor.form.escalation.option.escalationMinutes.placeholder")}
+								helperText={t("pages.createMonitor.form.escalation.option.escalationMinutes.helperText")}
+								onChange={(e) => {
+									const value = e.target.value
+										.split(',')
+										.map(v => parseInt(v.trim()))
+										.filter(v => !isNaN(v) && v > 0);
+									field.onChange(value);
+								}}
+							/>
+						)}
+					/>
+				}
+			/>
+
 			{(watchedType === "http" ||
 				watchedType === "grpc" ||
 				watchedType === "websocket") && (
